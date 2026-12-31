@@ -1,0 +1,12 @@
+<!DOCTYPE html><title>Real page, live API, fake key</title><body><img id="held" src="hang" alt="" hidden><iframe id="f" src="../docs/index.html" style="width:1000px;height:700px"></iframe><script>
+// Checks that the published page's security policy, the bundled SDK and Anthropic's CORS rules work together.
+const out = [], wait = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  let d; for (let i = 0; i < 100 && !(d = f.contentDocument)?.querySelector('#newbook'); i++) await wait(100);
+  d.addEventListener('securitypolicyviolation', e => out.push('CSP blocked ' + e.blockedURI + ' ' + e.violatedDirective));
+  out.push('library ' + !!d.querySelector('#newbook'), 'font ' + (await d.fonts.load('20px Literata')).length);
+  d.querySelector('[data-act=connect]').click(); d.querySelector('#key').value = 'sk-ant-not-a-real-key'; d.querySelector('[data-act=saveKey]').click();
+  for (let i = 0; i < 100 && !d.querySelector('#keymsg').textContent; i++) await wait(100);
+  out.push('key message: ' + d.querySelector('#keymsg').textContent);
+})().catch(e => out.push('CRASH ' + e.stack)).finally(() => { console.log(out.join(' || ')); held.src = 'data:,'; });
+</script>
