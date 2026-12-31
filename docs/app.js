@@ -23,14 +23,20 @@ const sure = (title, text, yes) => dialog(`<h2>${esc(title)}</h2><p>${esc(text)}
 
 /* ---------- Connecting Claude ---------- */
 function connect() {
+  const local = AI.mode ? AI.mode === 'local' : true;
   dialog(`<h2>Connect Claude</h2>
-<p>Bindery uses your own Anthropic API key. Create one in the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Claude Console</a> and paste it here. Anthropic bills you for what you use, separately from any Claude subscription.</p>
+<label class="tick"><input type="radio" name="mode" value="local" ${local ? 'checked' : ''}><span><b>Claude Code on this computer</b><br>Uses the Claude plan you’re signed in to. No API key.</span></label>
+<label class="tick"><input type="radio" name="mode" value="key" ${local ? '' : 'checked'}><span><b>Anthropic API key</b><br>Works on any device. Billed separately from a Claude plan.</span></label>
+<div class="stack" data-mode="local" ${local ? '' : 'hidden'}><div class="note"><p>Open <b>Start Bindery</b> in your bindery folder and leave its window open while you write. If your browser asks to reach your local network, choose Allow.</p></div>
+<p class="small">You’ll need Windows, <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> and the <a href="https://github.com/Belatechau/bindery" target="_blank" rel="noopener">Bindery folder</a>. Requests count towards your plan’s usage limits.</p></div>
+<div class="stack" data-mode="key" ${local ? 'hidden' : ''}><p>Create a key in the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Claude Console</a> and paste it here.</p>
 <label>API key<input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." value="${esc(AI.key)}"></label>
 <label class="tick"><input type="checkbox" id="keep" ${!AI.key || AI.remembered() ? 'checked' : ''}><span>Remember it in this browser. Leave this off on a shared computer.</span></label>
+${AI.key ? '<div><button type="button" class="bare" data-act="dropKey">Remove key</button></div>' : ''}</div>
 <label>Model<select id="model">${Object.entries(MODELS).map(([k, v]) => `<option value="${k}" ${k === AI.model ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-<p class="small">The key stays in this browser and is sent only to Anthropic. When you ask Claude for help, the relevant parts of your book go with the request. Set a monthly spending limit in the Console if you want a ceiling.</p>
+<p class="small">When you ask Claude for help, the relevant parts of your book are sent to Anthropic with the request.</p>
 <p id="keymsg" role="alert" class="bad"></p>
-<div class="row"><button type="button" class="ai" data-act="saveKey">Connect</button><button value="">Cancel</button>${AI.key ? '<button type="button" class="bare push" data-act="dropKey">Remove key</button>' : ''}</div>`);
+<div class="row"><button type="button" class="ai" data-act="saveKey">Connect</button><button value="">Cancel</button></div>`);
 }
 
 /* ---------- Frame ---------- */
@@ -38,9 +44,9 @@ const TABS = [['world', 'Build the world'], ['bible', 'Story bible'], ['outline'
 function head() {
   const b = book();
   $('#top').innerHTML = b
-    ? `<div class="bar"><button data-act="library" aria-label="Back to library">Library</button><span class="name">${esc(b.title)}</span><span id="saved" role="status"></span><button data-act="connect">${AI.key ? 'Claude settings' : 'Connect Claude'}</button></div>
+    ? `<div class="bar"><button data-act="library" aria-label="Back to library">Library</button><span class="name">${esc(b.title)}</span><span id="saved" role="status"></span><button data-act="connect">${AI.on() ? 'Claude settings' : 'Connect Claude'}</button></div>
 <nav aria-label="Book">${TABS.map(([v, t]) => `<a href="${link(v)}" ${S.view === v ? 'aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`
-    : `<div class="bar"><span class="brand">Bindery</span><span class="push"></span><button data-act="connect">${AI.key ? 'Claude settings' : 'Connect Claude'}</button></div>`;
+    : `<div class="bar"><span class="brand">Bindery</span><span class="push"></span><button data-act="connect">${AI.on() ? 'Claude settings' : 'Connect Claude'}</button></div>`;
   Store.show();
 }
 function render() {
@@ -270,7 +276,7 @@ async function talk(topic, said) {
 }
 async function prose(kind, task, extra) {
   const c = here(), wish = S.ask.trim(), ms = (S.msgs[c.id] ||= []);
-  if (!AI.key) return connect();
+  if (!AI.on()) return connect();
   if (S.job) return toast('Claude is still working on the last request.');
   const label = { draft: 'Draft this chapter', continue: 'Continue from here', rewrite: 'Rewrite this passage' }[kind];
   const m = { r: 'c', kind, t: '', live: true, ...extra };
@@ -293,12 +299,13 @@ async function prose(kind, task, extra) {
 const A = {
   connect, stop() { S.job?.ctl.abort(); }, retrySave() { Store.retry(); }, library() { location.hash = ''; if (!location.hash) route(); },
   async saveKey(el) {
-    const key = $('#key').value.trim(), model = $('#model').value, msg = $('#keymsg');
-    if (!key) { msg.textContent = 'Paste your API key first.'; return; }
-    el.disabled = true; msg.textContent = '';
-    try { await AI.test(key, model); AI.save(key, $('#keep').checked, model); dlg.close('ok'); head(); toast('Claude is connected.'); } catch (e) { msg.textContent = e.code === 'bad_key' ? 'Anthropic didn’t accept that key. Check that you copied all of it.' : troubleFor(e); } finally { el.disabled = false; }
+    const mode = $('input[name=mode]:checked').value, key = $('#key').value.trim(), model = $('#model').value, msg = $('#keymsg'), keep = $('#keep').checked;
+    if (mode === 'key' && !key) { msg.textContent = 'Paste your API key first.'; return; }
+    el.disabled = true; el.textContent = 'Connecting'; msg.textContent = '';
+    try { if (mode === 'local') await AI.testLocal(); else await AI.test(key, model); AI.save(mode, model, key, keep); dlg.close('ok'); head(); toast('Claude is connected.'); }
+    catch (e) { msg.textContent = e.code === 'bad_key' ? 'Anthropic didn’t accept that key. Check that you copied all of it.' : troubleFor(e); } finally { el.disabled = false; el.textContent = 'Connect'; }
   },
-  dropKey() { AI.save('', false, AI.model); dlg.close(''); head(); toast('Key removed from this browser.'); },
+  dropKey() { AI.save(AI.mode === 'key' ? '' : AI.mode, AI.model, ''); dlg.close(''); head(); toast('Key removed from this browser.'); },
   openFile() {
     const f = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json' });
     f.onchange = async () => { try { const id = await Export.restore(f.files[0]); toast('Backup opened as a new book.'); location.hash = `#write-${id}`; } catch { toast('That file isn’t a Bindery backup.'); } };
@@ -306,9 +313,9 @@ const A = {
   },
 
   choose(el) { const t = $('#answer'); t.value = [t.value.trim(), el.dataset.t].filter(Boolean).join('. '); S.answer = t.value; t.focus(); },
-  answer() { const t = S.answer.trim(); if (!t) { $('#answer').focus(); return; } if (!AI.key) return connect(); talk(topicId(), t); },
-  surprise() { if (!AI.key) return connect(); talk(topicId(), 'Surprise me: choose for me.'); },
-  skip() { if (!AI.key) return connect(); talk(topicId(), 'Skip this one. Ask me something else.'); },
+  answer() { const t = S.answer.trim(); if (!t) { $('#answer').focus(); return; } if (!AI.on()) return connect(); talk(topicId(), t); },
+  surprise() { if (!AI.on()) return connect(); talk(topicId(), 'Surprise me: choose for me.'); },
+  skip() { if (!AI.on()) return connect(); talk(topicId(), 'Skip this one. Ask me something else.'); },
   again() { talk(topicId()); },
   takeBack() { const k = topicId(), ts = S.talks[k].turns; S.answer = ts.at(-1).t; S.trouble = ''; saveTalk(k, ts.slice(0, -1)); render(); },
   undoRecord() {
@@ -374,7 +381,7 @@ const A = {
   },
   chat() {
     const c = here(), q = S.ask.trim(); if (!q) { $('#ask').focus(); return; }
-    if (!AI.key) return connect(); if (S.job) return toast('Claude is still working on the last request.');
+    if (!AI.on()) return connect(); if (S.job) return toast('Claude is still working on the last request.');
     const ms = (S.msgs[c.id] ||= []), m = { r: 'c', kind: 'chat', t: '', live: true };
     ms.push({ r: 'u', kind: 'chat', t: q }); const turns = ms.filter(x => x.kind === 'chat' && x.t).slice(-21).map(x => ({ role: x.r === 'u' ? 'user' : 'assistant', content: x.t }));
     ms.push(m); S.ask = '';
@@ -469,6 +476,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.name === 'mode') { for (const x of document.querySelectorAll('[data-mode]')) x.hidden = x.dataset.mode !== t.value; $('#keymsg').textContent = ''; }
   if (t.id === 'jump') go('write', t.value); else if (t.id === 'len') S.len = +t.value;
   else if (t.dataset.pick) (t.dataset.pick === 'review' ? S.review.items : S.outline)[+t.dataset.i].on = t.checked;
 });

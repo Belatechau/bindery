@@ -181,16 +181,18 @@ ${FIELD_GUIDE}`,
 
 const TROUBLE = {
   cancelled: '', bad_key: 'Anthropic didn’t accept your API key. Check it under Connect Claude.', no_credit: 'Your Anthropic account is out of credit. Add some in the Claude Console, then try again.',
+  local_off: 'Couldn’t reach the helper on this computer. Open “Start Bindery” in your bindery folder, keep its window open, and choose Allow if your browser asks about local network access.',
+  local_signin: 'Claude Code isn’t signed in. Open a terminal, run claude, and sign in. Then try again.', plan_limit: 'You’ve reached your Claude plan’s usage limit for now. Your work is safe; try again after it resets.',
   offline: 'Couldn’t reach Claude. Check your internet connection, then try again.', rate_limited: 'Your Anthropic account has hit its rate limit. Wait a minute, then try again.',
   busy: 'Claude is having trouble answering right now. Try again in a minute.', refused: 'Claude declined this one. Try changing what you asked for.',
   garbled: 'Claude’s answer came back incomplete. Try again.', empty: 'Claude came back with nothing. Try asking for something smaller.',
 };
-const troubleFor = e => (e?.code === 'bad_request' ? 'Anthropic turned the request down: ' + e.message : TROUBLE[e?.code] ?? 'Something went wrong on this page. Try again.');
+const troubleFor = e => (e?.code === 'local_failed' ? 'Claude Code couldn’t answer: ' + e.message : e?.code === 'bad_request' ? 'Anthropic turned the request down: ' + e.message : TROUBLE[e?.code] ?? 'Something went wrong on this page. Try again.');
 
 // One request at a time. `work` gets an abort signal; `paint` redraws the part of the page waiting on it.
 async function job(name, paint, work) {
   if (S.job) { toast('Claude is still working on the last request.'); return; }
-  if (!AI.key) { connect(); return; }
+  if (!AI.on()) { connect(); return; }
   const ctl = new AbortController(), mine = (S.job = { name, ctl }), at = S.bookId;
   S.trouble = ''; paint();
   try {

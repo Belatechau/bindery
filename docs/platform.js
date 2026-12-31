@@ -40,21 +40,23 @@ const LocalDb = (() => {
 })();
 
 /* ---------- Claude ---------- */
-const MODELS = { 'claude-opus-5-6': 'Claude Opus 5.6: best writing and checking', 'claude-sonnet-5-6': 'Claude Sonnet 5.6: half the price' };
+const MODELS = { 'claude-opus-5-6': 'Claude Opus 5.6: best writing and checking', 'claude-sonnet-5-6': 'Claude Sonnet 5.6: faster and lighter' };
 const AI = {
-  key: '', model: 'claude-opus-5-6', sdk: null,
+  mode: '', key: '', model: 'claude-opus-5-6', sdk: null,
   load() {
     try {
       this.key = sessionStorage.getItem('bindery-key') || localStorage.getItem('bindery-key') || '';
+      this.mode = localStorage.getItem('bindery-mode') || (this.key ? 'key' : '');
       const m = localStorage.getItem('bindery-model'); if (MODELS[m]) this.model = m;
     } catch {}
   },
-  save(key, remember, model) {
-    this.key = key; this.model = model;
+  on() { return this.mode === 'local' || (this.mode === 'key' && !!this.key); },
+  save(mode, model, key = this.key, remember = this.remembered()) {
+    Object.assign(this, { mode, model, key });
     try {
       sessionStorage.removeItem('bindery-key'); localStorage.removeItem('bindery-key');
       if (key) (remember ? localStorage : sessionStorage).setItem('bindery-key', key);
-      localStorage.setItem('bindery-model', model);
+      localStorage.setItem('bindery-model', model); localStorage.setItem('bindery-mode', mode);
     } catch {}
   },
   remembered() { try { return !!localStorage.getItem('bindery-key'); } catch { return false; } },
@@ -78,8 +80,42 @@ const AI = {
   async test(key, model) {
     try { await (await this.client(key)).models.retrieve(model); } catch (e) { throw this.problem(e); }
   },
+  /* Claude Code on this computer, through the helper started by "Start Bindery" */
+  async helper(path, opts) { try { return await fetch('http://localhost:8765' + path, opts); } catch (e) { throw { code: e?.name === 'AbortError' ? 'cancelled' : 'local_off' }; } },
+  async testLocal() {
+    const r = await this.helper('/status', { signal: AbortSignal.timeout(60000) });
+    if (!r.ok) throw { code: 'local_off' };
+    if ((await r.text()) !== 'ready') throw { code: 'local_signin' };
+  },
+  async askLocal(input, { onText, signal, schema, effort = 'medium' } = {}) {
+    const prompt = typeof input === 'string' ? input : input.map((m, i) => (i ? (m.role === 'user' ? 'Writer: ' : 'You: ') : '') + m.content).join('\n\n');
+    const r = await this.helper(`/ask?model=${this.model}&effort=${effort}`, { method: 'POST', signal, headers: { 'content-type': 'text/plain' }, body: (schema ? JSON.stringify(schema) : '') + '\n' + prompt });
+    if (!r.ok) throw { code: 'local_failed', message: `the helper answered ${r.status}` };
+    let text = '', rest = '', result = null, limited = false, signin = false;
+    const take = line => {
+      if (!line.trim()) return;
+      let e; try { e = JSON.parse(line); } catch { return; }
+      if (e.type === 'stream_event' && e.event?.type === 'content_block_delta' && e.event.delta?.type === 'text_delta') { text += e.event.delta.text; onText?.(text); }
+      else if (e.type === 'rate_limit_event') limited = e.rate_limit_info?.status === 'rejected';
+      else if (e.type === 'assistant' && e.error) { signin ||= e.error === 'authentication_failed'; limited ||= e.error === 'rate_limit'; }
+      else if (e.type === 'result') result = e;
+    };
+    try {
+      const read = r.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let x; !(x = await read.read()).done;) { const lines = (rest + x.value).split('\n'); rest = lines.pop(); lines.forEach(take); }
+      take(rest);
+    } catch (e) { throw { code: signal?.aborted ? 'cancelled' : 'local_off' }; }
+    if (result?.stop_reason === 'refusal') throw { code: 'refused' };
+    if (!result || result.is_error) throw { code: signin ? 'local_signin' : limited ? 'plan_limit' : 'local_failed', message: str(result?.result, 300) || 'it stopped without an answer' };
+    if (schema) { if (!result.structured_output) throw { code: 'garbled' }; return result.structured_output; }
+    const full = text || result.result || '';
+    if (!full.trim()) throw { code: 'empty' };
+    return { text: full, truncated: result.stop_reason === 'max_tokens' };
+  },
   // Streams an answer. With `schema`, resolves the parsed JSON; otherwise {text, truncated}.
-  async ask(input, { onText, signal, schema, effort = 'medium', cache = false } = {}) {
+  async ask(input, opts = {}) {
+    if (this.mode === 'local') return this.askLocal(input, opts);
+    const { onText, signal, schema, effort = 'medium', cache = false } = opts;
     try {
       const client = await this.client();
       let text = '';

@@ -1,0 +1,19 @@
+<!DOCTYPE html><title>Real helper, real Claude Code</title><body><img id="held" src="hang" alt="" hidden><dialog id="dlg"></dialog><header id="top"></header><main id="main"></main><div id="toast"></div>
+<script src="../docs/platform.js"></script><script src="../docs/core.js"></script><script src="../docs/ai.js"></script><script src="../docs/export.js"></script><script src="../docs/app.js"></script><script>
+// Start helper/helper.ps1 -NoBrowser first. Uses a little of the signed-in plan. ?t=interview|check|prose|stop
+(async () => {
+  const t = new URLSearchParams(location.search).get('t'), t0 = Date.now(), say = x => console.log(`${t} ${Date.now() - t0}ms ${x}`);
+  while (!S.booksReady) await new Promise(r => setTimeout(r, 20));
+  AI.mode = 'local'; S.bookId = 'b1'; S.books = [{ id: 'b1', title: 'The Salt Road', genre: 'Gothic fantasy', premise: 'A lamplighter trades memories for light.', tense: 'Past' }];
+  S.entries = [{ id: 'e1', kind: 'character', name: 'Mara Venn', aka: '', summary: 'A lamplighter on the salt road.', fields: {}, facts: [{ t: 'Has grey eyes', src: 'you' }], log: [], src: 'you' }];
+  S.chapters = [{ id: 'c1', title: 'The Gate', plan: 'Mara reaches the gate after dusk — and it is shut.', text: 'Mara’s green eyes watched the gate. “Too late,” she said.', summary: '', threads: [], closed: [], mark: '', order: 1 }];
+  const c = S.chapters[0];
+  try {
+    if (t === 'interview') say(JSON.stringify(await AI.ask(Prompt.interview(TOPICS[0], [{ r: 'u', t: 'Lighting a lamp costs Mara Venn one memory. Her brother is called Tomas.' }]), { schema: Shape.interview })));
+    if (t === 'check') { await AI.testLocal(); say('signed in'); say(JSON.stringify(await AI.ask(Prompt.check(c), { schema: Shape.check, effort: 'high' }))); }
+    if (t === 'prose') { let n = 0; const a = await AI.ask(Prompt.prose(c, 'Write about 80 words that carry on from the text.', ''), { onText: () => n++ }); say(`${n} updates: ${a.text}`); }
+    if (t === 'stop') { const k = new AbortController(); setTimeout(() => k.abort(), 3000); await AI.ask(Prompt.prose(c, 'Write 3000 words.', ''), { signal: k.signal }); }
+  } catch (e) { say('ERROR ' + (e.stack || JSON.stringify(e))); }
+  held.src = 'data:,';
+})();
+</script>
